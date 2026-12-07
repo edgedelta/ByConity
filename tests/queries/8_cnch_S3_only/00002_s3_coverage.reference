@@ -1,0 +1,18 @@
+no caps
+15
+S3Coverage: {"items_total":4,"complete_prefix":4,"stop_reason":"exhausted","files_read":5,"bytes_read":30}
+file cap
+9
+S3Coverage: {"items_total":4,"complete_prefix":3,"partial_item":{"index":3,"files_done":0,"files_listed":2,"listing_complete":true},"stop_reason":"file_cap","files_read":3,"bytes_read":18}
+byte cap
+6
+S3Coverage: {"items_total":4,"complete_prefix":2,"partial_item":{"index":2,"files_done":0,"files_listed":1,"listing_complete":true},"stop_reason":"byte_cap","files_read":2,"bytes_read":12}
+byte cap below first file
+3
+S3Coverage: {"items_total":4,"complete_prefix":0,"partial_item":{"index":0,"files_done":1,"files_listed":2,"listing_complete":true},"stop_reason":"byte_cap","files_read":1,"bytes_read":6}
+no report
+3
+timeout
+"items_total":4
+"stop_reason":"timeout"
+has partial_item

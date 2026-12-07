@@ -196,6 +196,9 @@ enum PreloadLevelSettings : UInt64
     M(UInt64, s3_max_list_nums, 1000, "Sets the maximum number of keys returned in the response, now it is just for CnchS3", 0) \
     M(UInt64, s3_max_request_ms, 30000, "Request max timeout ms , now it is just for CnchS3", 0) \
     M(Bool, s3_skip_empty_files, false, "Allow to skip empty files in s3 table engine", 0) \
+    M(UInt64, s3_max_files_to_read, 0, "Stop handing out s3() glob keys after this many files. Files already started are read fully. 0 - unlimited.", 0) \
+    M(UInt64, s3_max_bytes_to_read, 0, "Stop handing out s3() glob keys once the listed sizes of handed out files would exceed this. The first file is always read. 0 - unlimited.", 0) \
+    M(Bool, s3_report_coverage, false, "Log a S3Coverage line with brace item coverage of an s3() glob read at query end.", 0) \
     M(Bool, overwrite_current_file, false, "Enable overwrite current file, now it is just for CnchS3/CnchHDFS", 0) \
     M(Bool, insert_new_file, true, "Create new file when write data into the file, now it is just for CnchS3/CnchHDFS", 0) \
     M(Bool, extremes, false, "Calculate minimums and maximums of the result columns. They can be output in JSON-formats.", IMPORTANT) \
