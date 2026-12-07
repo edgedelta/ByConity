@@ -179,7 +179,7 @@ TEST(CancelReading, DownstreamStillEmits)
     Processors processors{source, sum, sink};
     PipelineExecutor executor(processors);
 
-    Run run;
+    PipelineRun run;
     run.start(executor, 2);
     bool started = waitFor([&] { return generated >= 10; });
     bool cut = executor.cancelReading();
@@ -211,7 +211,7 @@ TEST(CancelReading, UnsupportedSourceRefuses)
     Processors processors{source, sum, sink};
     PipelineExecutor executor(processors);
 
-    Run run;
+    PipelineRun run;
     run.start(executor, 2);
     bool started = waitFor([&] { return generated >= 10; });
     bool cut = executor.cancelReading();
@@ -251,7 +251,7 @@ TEST(CancelReading, KeepSourceIsNotCancelled)
     Processors processors{endless, gated, null_source, resize, sum, sink};
     PipelineExecutor executor(processors);
 
-    Run run;
+    PipelineRun run;
     run.start(executor, 2);
     bool started = waitFor([&] { return generated >= 10; });
     bool cut = executor.cancelReading();
