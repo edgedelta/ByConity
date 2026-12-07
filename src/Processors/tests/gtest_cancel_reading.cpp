@@ -135,7 +135,7 @@ bool waitFor(Predicate predicate)
     return false;
 }
 
-struct Run
+struct PipelineRun
 {
     std::thread thread;
     std::exception_ptr exception;
