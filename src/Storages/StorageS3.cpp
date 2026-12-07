@@ -162,9 +162,11 @@ bool S3Coverage::tryHandOut(size_t size)
     return true;
 }
 
-bool S3Coverage::isCapped() const
+bool S3Coverage::isCapped()
 {
     std::lock_guard lock(mutex);
+    if (!cap_reason && max_files && files_handed_out >= max_files)
+        cap_reason = "file_cap";
     return cap_reason != nullptr;
 }
 
@@ -174,10 +176,12 @@ void S3Coverage::onExhausted()
     exhausted = true;
 }
 
-void S3Coverage::onFileDone(size_t item)
+void S3Coverage::onFileDone(size_t item, size_t size)
 {
     std::lock_guard lock(mutex);
     ++items.at(item).files_done;
+    ++files_read;
+    bytes_read += size;
 }
 
 void S3Coverage::addSource()
@@ -186,18 +190,20 @@ void S3Coverage::addSource()
     ++active_sources;
 }
 
-void S3Coverage::onSourceFinished(bool cancelled, bool timed_out, const String & query_id)
+bool S3Coverage::onSourceFinished(bool cancelled, bool timed_out, bool downstream_stopped, const String & query_id)
 {
     String line;
     {
         std::lock_guard lock(mutex);
         any_cancelled |= cancelled;
         any_timed_out |= timed_out;
+        any_downstream_stopped |= downstream_stopped;
         if (active_sources == 0 || --active_sources > 0 || !report)
-            return;
+            return false;
         line = formatAssumeLocked(query_id);
     }
     LOG_INFO(&Poco::Logger::get("S3Coverage"), "{}", line);
+    return true;
 }
 
 String S3Coverage::toJSON(const String & query_id) const
@@ -223,6 +229,8 @@ String S3Coverage::formatAssumeLocked(const String & query_id) const
         stop_reason = "timeout";
     else if (any_cancelled)
         stop_reason = "cancelled";
+    else if (any_downstream_stopped)
+        stop_reason = "limit";
     else if (cap_reason)
         stop_reason = cap_reason;
     else if (exhausted)
@@ -238,7 +246,7 @@ String S3Coverage::formatAssumeLocked(const String & query_id) const
         out << ",\"partial_item\":{\"index\":" << complete_prefix << ",\"files_done\":" << item.files_done
             << ",\"files_listed\":" << item.files_listed << ",\"listing_complete\":" << (item.listing_complete ? "true" : "false") << "}";
     }
-    out << ",\"stop_reason\":\"" << stop_reason << "\",\"files_read\":" << files_handed_out << ",\"bytes_read\":" << bytes_handed_out << "}";
+    out << ",\"stop_reason\":\"" << stop_reason << "\",\"files_read\":" << files_read << ",\"bytes_read\":" << bytes_read << "}";
     return out.str();
 }
 
@@ -428,14 +436,21 @@ private:
                     {
                         answer->info = S3::getObjectInfo(*client, globbed_uri.bucket, answer->key, {}, request_settings);
                     }
-                    catch (...)
+                    catch (const S3::S3Exception & e)
                     {
                         /// if no such file AND there was no `{}` glob -- this is an exception
                         /// otherwise ignore it, this is acceptable
                         if (expanded_keys.size() == 1)
                             throw;
-                        if (coverage)
+                        /// Only a missing key makes the item complete; other errors leave it unread.
+                        if (coverage && S3::isNotFoundError(e.getS3ErrorCode()))
                             coverage->onUnlisted(answer->item_index);
+                        continue;
+                    }
+                    catch (...)
+                    {
+                        if (expanded_keys.size() == 1)
+                            throw;
                         continue;
                     }
                     // if (file_progress_callback)
@@ -752,9 +767,10 @@ bool StorageS3Source::initialize(size_t idx)
 
         /// A skipped empty file counts as fully read.
         if (coverage)
-            coverage->onFileDone(key_with_info->item_index);
+            coverage->onFileDone(key_with_info->item_index, 0);
     }
     current_item_index = key_with_info->item_index;
+    current_file_size = key_with_info->info->size;
 
     file_path = fs::path(bucket) / key_with_info->key;
 
@@ -824,7 +840,7 @@ Chunk StorageS3Source::generate()
     read_buf.reset();
 
     if (coverage)
-        coverage->onFileDone(current_item_index);
+        coverage->onFileDone(current_item_index, current_file_size);
 
     if (isCancelled() || !initialize())
         return {};
@@ -836,17 +852,21 @@ IProcessor::Status StorageS3Source::prepare()
 {
     auto status = SourceWithProgress::prepare();
     if (status == Status::Finished && coverage)
-        reportFinished(isCancelled());
+    {
+        /// Not cancelled and generate() did not run out: the output port was closed downstream (LIMIT).
+        const bool cancelled = isCancelled();
+        reportFinished(cancelled, !cancelled && !finished);
+    }
     return status;
 }
 
 void StorageS3Source::onCancel()
 {
     if (coverage)
-        reportFinished(true);
+        reportFinished(true, false);
 }
 
-void StorageS3Source::reportFinished(bool cancelled)
+void StorageS3Source::reportFinished(bool cancelled, bool downstream_stopped)
 {
     if (finish_reported.exchange(true))
         return;
@@ -863,7 +883,7 @@ void StorageS3Source::reportFinished(bool cancelled)
                 elem = ctx->getQueryContext()->getProcessListElement();
             timed_out = elem && !elem->isKilled() && !elem->checkTimeLimitSoft();
         }
-        coverage->onSourceFinished(cancelled, timed_out, ctx->getCurrentQueryId());
+        coverage->onSourceFinished(cancelled, timed_out, downstream_stopped, ctx->getCurrentQueryId());
     }
     catch (...)
     {

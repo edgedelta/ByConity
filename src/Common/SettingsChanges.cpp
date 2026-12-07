@@ -572,6 +572,8 @@ std::unordered_set<String> SettingsChanges::WHITELIST_SETTINGS =
         "tcp_keep_alive_timeout",
         "tealimit_order_keep",
         "timeout_before_checking_execution_speed",
+        "timeout_break_cancel_reading",
+        "timeout_break_grace_ms",
         "timeout_overflow_mode",
         "tos_access_key",
         "tos_connection_timeout",

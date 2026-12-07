@@ -69,12 +69,14 @@ public:
     void onUnlisted(size_t item);
     /// Returns false once a cap is hit; no key is handed out after that.
     bool tryHandOut(size_t size);
-    bool isCapped() const;
+    /// Also true once the file cap is reached, so no further brace item is listed.
+    bool isCapped();
     void onExhausted();
-    void onFileDone(size_t item);
+    void onFileDone(size_t item, size_t size);
 
     void addSource();
-    void onSourceFinished(bool cancelled, bool timed_out, const String & query_id);
+    /// downstream_stopped: the source's output was closed early, e.g. by LIMIT. Returns true if it logged the line.
+    bool onSourceFinished(bool cancelled, bool timed_out, bool downstream_stopped, const String & query_id);
 
     /// The single-line JSON that is logged.
     String toJSON(const String & query_id) const;
@@ -97,10 +99,13 @@ private:
 
     size_t files_handed_out = 0;
     size_t bytes_handed_out = 0;
+    size_t files_read = 0;
+    size_t bytes_read = 0;
     const char * cap_reason = nullptr;
     bool exhausted = false;
     bool any_cancelled = false;
     bool any_timed_out = false;
+    bool any_downstream_stopped = false;
     size_t active_sources = 0;
 };
 
@@ -229,11 +234,14 @@ public:
 
     Status prepare() override;
 
+    /// A file counts done only after its last chunk was pushed, so the kept downstream sees every done file.
+    CancelReadingKind cancelReadingKind() const override { return CancelReadingKind::Cancel; }
+
 protected:
     void onCancel() override;
 
 private:
-    void reportFinished(bool cancelled);
+    void reportFinished(bool cancelled, bool downstream_stopped);
 
     String name;
     String bucket;
@@ -261,6 +269,7 @@ private:
 
     S3CoveragePtr coverage;
     size_t current_item_index = 0;
+    size_t current_file_size = 0;
     std::atomic<bool> finish_reported{false};
 
     ThreadPool create_reader_pool;

@@ -259,6 +259,18 @@ public:
         onCancel();
     }
 
+    /// How PipelineExecutor::cancelReading() treats this processor when it has no inputs.
+    /// Unsupported: any such source makes cancelReading() refuse (e.g. remote or exchange sources).
+    /// Cancel: cancelling only this source lets the rest of the pipeline finish normally.
+    /// Keep: a finite local source that is left to finish on its own.
+    enum class CancelReadingKind
+    {
+        Unsupported,
+        Cancel,
+        Keep,
+    };
+    virtual CancelReadingKind cancelReadingKind() const { return CancelReadingKind::Unsupported; }
+
     /// Additional method which is called in case if ports were updated while work() method.
     /// May be used to stop execution in rare cases.
     virtual void onUpdatePorts() {}

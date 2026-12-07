@@ -492,27 +492,30 @@ AvroDeserializer::DeserializeFn AvroDeserializer::createDeserializeFn(avro::Node
                     IColumn& key_column = column_map.getKey();
                     IColumn& value_column = column_map.getValue();
 
-                    for (size_t n = decoder.mapStart(); n != 0; n = decoder.mapNext())
+                    /// One offset per row: an empty map has zero blocks, a large one may span several.
+                    size_t k_size = 0, v_size = 0;
+                    try
                     {
-                        size_t k_size = 0, v_size = 0;
-                        try
+                        for (size_t n = decoder.mapStart(); n != 0; n = decoder.mapNext())
                         {
-                            for (; k_size < n; ++k_size, ++v_size)
+                            for (size_t i = 0; i < n; ++i)
                             {
                                 keys_deserializer(key_column, decoder);
+                                ++k_size;
                                 values_deserializer(value_column, decoder);
+                                ++v_size;
                             }
                         }
-                        catch (...)
-                        {
-                            if (k_size)
-                                key_column.popBack(k_size);
-                            if (v_size)
-                                value_column.popBack(v_size);
-                            throw;
-                        }
-                        offsets.push_back((offsets.empty() ? 0 : offsets.back()) + k_size);
                     }
+                    catch (...)
+                    {
+                        if (k_size)
+                            key_column.popBack(k_size);
+                        if (v_size)
+                            value_column.popBack(v_size);
+                        throw;
+                    }
+                    offsets.push_back((offsets.empty() ? 0 : offsets.back()) + k_size);
                 };
             }
             break;

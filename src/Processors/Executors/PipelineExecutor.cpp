@@ -44,10 +44,7 @@
 #include <Interpreters/DistributedStages/AddressInfo.h>
 #include <Processors/Exchange/DataTrans/RpcClient.h>
 #include <Processors/Exchange/DataTrans/RpcChannelPool.h>
-
-#ifndef NDEBUG
-    #include <Common/Stopwatch.h>
-#endif
+#include <Common/Stopwatch.h>
 
 namespace DB
 {
@@ -77,11 +74,15 @@ PipelineExecutor::PipelineExecutor(Processors & processors_, QueryStatus * elem,
     , num_processing_executors(0)
     , expand_pipeline_task(nullptr)
     , process_list_element(elem)
+    , num_initial_processors(processors_.size())
 {
     if (process_list_element)
     {
-        report_processors_profile = process_list_element->getContext()->getSettingsRef().report_processors_profiles;
-        need_processors_profiles = process_list_element->getContext()->getSettingsRef().log_processors_profiles || report_processors_profile;
+        const auto & settings = process_list_element->getContext()->getSettingsRef();
+        report_processors_profile = settings.report_processors_profiles;
+        need_processors_profiles = settings.log_processors_profiles || report_processors_profile;
+        timeout_cancels_reading = settings.timeout_break_cancel_reading && settings.timeout_overflow_mode == OverflowMode::BREAK;
+        timeout_break_grace_ns = settings.timeout_break_grace_ms * 1000000ULL;
     }
 
     try
@@ -203,6 +204,12 @@ bool PipelineExecutor::expandPipeline(Stack & stack, UInt64 pid)
     {
         std::lock_guard guard(processors_mutex);
         processors.insert(processors.end(), new_processors.begin(), new_processors.end());
+
+        /// Expanded internal sources (e.g. aggregation merge) are post-read work and keep running.
+        if (cancelled_reading)
+            for (auto & processor : new_processors)
+                if (processor->getInputs().empty() && processor->cancelReadingKind() == IProcessor::CancelReadingKind::Cancel)
+                    processor->cancel();
     }
 
     uint64_t num_processors = processors.size();
@@ -649,6 +656,49 @@ void PipelineExecutor::cancel()
         processor->cancel();
 }
 
+bool PipelineExecutor::cancelReading()
+{
+    if (cancelled_reading)
+        return true;
+    if (cancel_reading_refused)
+        return false;
+
+    std::lock_guard guard(processors_mutex);
+    if (cancelled_reading)
+        return true;
+    if (cancel_reading_refused)
+        return false;
+
+    /// Processors added by expandPipeline are post-read work (e.g. aggregation merge) and are not checked.
+    std::vector<IProcessor *> to_cancel;
+    for (size_t i = 0; i < num_initial_processors; ++i)
+    {
+        const auto & processor = processors[i];
+        if (!processor->getInputs().empty())
+            continue;
+
+        switch (processor->cancelReadingKind())
+        {
+            case IProcessor::CancelReadingKind::Cancel:
+                to_cancel.push_back(processor.get());
+                break;
+            case IProcessor::CancelReadingKind::Keep:
+                break;
+            case IProcessor::CancelReadingKind::Unsupported:
+                LOG_DEBUG(log, "Cannot cancel only reading because of source {}", processor->getName());
+                cancel_reading_refused = true;
+                return false;
+        }
+    }
+
+    LOG_DEBUG(log, "Cancelling {} reading sources, the rest of the pipeline keeps running", to_cancel.size());
+    cancel_reading_start_ns = clock_gettime_ns();
+    cancelled_reading = true;
+    for (auto * processor : to_cancel)
+        processor->cancel();
+    return true;
+}
+
 void PipelineExecutor::finish()
 {
     {
@@ -726,6 +776,9 @@ bool PipelineExecutor::checkTimeLimitSoft()
     if (process_list_element)
     {
         bool continuing = process_list_element->checkTimeLimitSoft();
+        if (!continuing && timeoutCancelsReading())
+            return true;
+
         // We call cancel here so that all processors are notified and tasks waken up
         // so that the "break" is faster and doesn't wait for long events
         if (!continuing)
@@ -734,6 +787,22 @@ bool PipelineExecutor::checkTimeLimitSoft()
     }
 
     return true;
+}
+
+bool PipelineExecutor::timeoutCancelsReading()
+{
+    /// A kill is always a full cancel, and so is anything after one.
+    if (!timeout_cancels_reading || cancelled || process_list_element->isKilled())
+        return false;
+
+    if (!cancelReading())
+        return false;
+
+    /// Drained normally after the cut; a late full cancel would only drop rows not yet pulled.
+    if (finished)
+        return true;
+
+    return clock_gettime_ns() < cancel_reading_start_ns.load() + timeout_break_grace_ns;
 }
 
 bool PipelineExecutor::checkTimeLimit()
