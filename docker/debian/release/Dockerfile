@@ -8,7 +8,11 @@ ENV PATH="${PATH}:${APP_ROOT}/bin:${APP_ROOT}/usr/breakpad/bin" \
     APP_ROOT="${APP_ROOT}"
 
 # s3() over https needs a CA bundle; the base runner skips curl's recommends.
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
+# bullseye is past LTS, so its packages now live only on archive.debian.org.
+RUN sed -i -e s#mirrors.ustc.edu.cn/debian-security#archive.debian.org/debian-security# \
+        -e s#mirrors.ustc.edu.cn/debian#archive.debian.org/debian# /etc/apt/sources.list \
+    && echo "Acquire::Check-Valid-Until false;" > /etc/apt/apt.conf.d/99archive \
+    && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
