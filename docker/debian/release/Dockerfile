@@ -7,6 +7,10 @@ ENV PATH="${PATH}:${APP_ROOT}/bin:${APP_ROOT}/usr/breakpad/bin" \
     LD_LIBRARY_PATH="${APP_ROOT}/lib:${LD_LIBRARY_PATH}" \
     APP_ROOT="${APP_ROOT}"
 
+# bullseye is past LTS; its packages now live only on archive.debian.org.
+RUN sed -i -e s#mirrors.ustc.edu.cn/debian#archive.debian.org/debian# /etc/apt/sources.list \
+    && echo "Acquire::Check-Valid-Until false;" > /etc/apt/apt.conf.d/99archive
+
 # JRE
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
     default-jre \
