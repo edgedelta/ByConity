@@ -246,7 +246,21 @@ String S3Coverage::formatAssumeLocked(const String & query_id) const
         out << ",\"partial_item\":{\"index\":" << complete_prefix << ",\"files_done\":" << item.files_done
             << ",\"files_listed\":" << item.files_listed << ",\"listing_complete\":" << (item.listing_complete ? "true" : "false") << "}";
     }
-    out << ",\"stop_reason\":\"" << stop_reason << "\",\"files_read\":" << files_read << ",\"bytes_read\":" << bytes_read << "}";
+    out << ",\"stop_reason\":\"" << stop_reason << "\",\"files_read\":" << files_read << ",\"bytes_read\":" << bytes_read;
+
+    /// Items never listed have no files, so a cap never reports them.
+    out << ",\"nonempty\":[";
+    bool first = true;
+    for (size_t i = 0; i < items.size(); ++i)
+    {
+        if (items[i].files_listed == 0)
+            continue;
+        if (!first)
+            out << ",";
+        out << i;
+        first = false;
+    }
+    out << "]}";
     return out.str();
 }
 

@@ -25,7 +25,7 @@ TEST(S3Coverage, NoCapsExhausted)
     EXPECT_FALSE(c.onSourceFinished(false, false, false, "q"));
     EXPECT_EQ(
         c.toJSON("q"),
-        R"({"query_id":"q","items_total":3,"complete_prefix":3,"stop_reason":"exhausted","files_read":3,"bytes_read":30})");
+        R"({"query_id":"q","items_total":3,"complete_prefix":3,"stop_reason":"exhausted","files_read":3,"bytes_read":30,"nonempty":[0,2]})");
 }
 
 TEST(S3Coverage, FileCapMidItem)
@@ -39,7 +39,7 @@ TEST(S3Coverage, FileCapMidItem)
     c.onFileDone(0, 10);
     EXPECT_EQ(
         c.toJSON("q"),
-        R"({"query_id":"q","items_total":2,"complete_prefix":0,"partial_item":{"index":0,"files_done":1,"files_listed":2,"listing_complete":true},"stop_reason":"file_cap","files_read":1,"bytes_read":10})");
+        R"({"query_id":"q","items_total":2,"complete_prefix":0,"partial_item":{"index":0,"files_done":1,"files_listed":2,"listing_complete":true},"stop_reason":"file_cap","files_read":1,"bytes_read":10,"nonempty":[0]})");
 }
 
 TEST(S3Coverage, ByteCapReadsFirstFile)
@@ -51,7 +51,7 @@ TEST(S3Coverage, ByteCapReadsFirstFile)
     c.onFileDone(0, 10);
     EXPECT_EQ(
         c.toJSON("q"),
-        R"({"query_id":"q","items_total":1,"complete_prefix":0,"partial_item":{"index":0,"files_done":1,"files_listed":2,"listing_complete":true},"stop_reason":"byte_cap","files_read":1,"bytes_read":10})");
+        R"({"query_id":"q","items_total":1,"complete_prefix":0,"partial_item":{"index":0,"files_done":1,"files_listed":2,"listing_complete":true},"stop_reason":"byte_cap","files_read":1,"bytes_read":10,"nonempty":[0]})");
 }
 
 TEST(S3Coverage, ByteCapStopsBeforeExceeding)
@@ -66,7 +66,7 @@ TEST(S3Coverage, ByteCapStopsBeforeExceeding)
     c.onFileDone(0, 10);
     EXPECT_EQ(
         c.toJSON("q"),
-        R"({"query_id":"q","items_total":2,"complete_prefix":1,"partial_item":{"index":1,"files_done":0,"files_listed":1,"listing_complete":true},"stop_reason":"byte_cap","files_read":2,"bytes_read":20})");
+        R"({"query_id":"q","items_total":2,"complete_prefix":1,"partial_item":{"index":1,"files_done":0,"files_listed":1,"listing_complete":true},"stop_reason":"byte_cap","files_read":2,"bytes_read":20,"nonempty":[0,1]})");
 }
 
 TEST(S3Coverage, EmptyItemsAreComplete)
@@ -79,7 +79,7 @@ TEST(S3Coverage, EmptyItemsAreComplete)
     c.onExhausted();
     EXPECT_EQ(
         c.toJSON("q"),
-        R"({"query_id":"q","items_total":3,"complete_prefix":3,"stop_reason":"exhausted","files_read":0,"bytes_read":0})");
+        R"({"query_id":"q","items_total":3,"complete_prefix":3,"stop_reason":"exhausted","files_read":0,"bytes_read":0,"nonempty":[]})");
 }
 
 TEST(S3Coverage, TimeoutCutFileIsNotDone)
@@ -93,7 +93,7 @@ TEST(S3Coverage, TimeoutCutFileIsNotDone)
     EXPECT_TRUE(c.onSourceFinished(true, false, false, "q"));
     EXPECT_EQ(
         c.toJSON("q"),
-        R"({"query_id":"q","items_total":2,"complete_prefix":0,"partial_item":{"index":0,"files_done":0,"files_listed":1,"listing_complete":true},"stop_reason":"timeout","files_read":0,"bytes_read":0})");
+        R"({"query_id":"q","items_total":2,"complete_prefix":0,"partial_item":{"index":0,"files_done":0,"files_listed":1,"listing_complete":true},"stop_reason":"timeout","files_read":0,"bytes_read":0,"nonempty":[0]})");
 }
 
 TEST(S3Coverage, CancelledOverridesCap)
@@ -106,7 +106,7 @@ TEST(S3Coverage, CancelledOverridesCap)
     EXPECT_TRUE(c.onSourceFinished(true, false, false, "q"));
     EXPECT_EQ(
         c.toJSON("q"),
-        R"({"query_id":"q","items_total":1,"complete_prefix":0,"partial_item":{"index":0,"files_done":0,"files_listed":2,"listing_complete":true},"stop_reason":"cancelled","files_read":0,"bytes_read":0})");
+        R"({"query_id":"q","items_total":1,"complete_prefix":0,"partial_item":{"index":0,"files_done":0,"files_listed":2,"listing_complete":true},"stop_reason":"cancelled","files_read":0,"bytes_read":0,"nonempty":[0]})");
 }
 
 TEST(S3Coverage, FileCapAtItemBoundaryStopsListing)
@@ -121,7 +121,7 @@ TEST(S3Coverage, FileCapAtItemBoundaryStopsListing)
     c.onFileDone(0, 10);
     EXPECT_EQ(
         c.toJSON("q"),
-        R"({"query_id":"q","items_total":2,"complete_prefix":1,"partial_item":{"index":1,"files_done":0,"files_listed":0,"listing_complete":false},"stop_reason":"file_cap","files_read":2,"bytes_read":20})");
+        R"({"query_id":"q","items_total":2,"complete_prefix":1,"partial_item":{"index":1,"files_done":0,"files_listed":0,"listing_complete":false},"stop_reason":"file_cap","files_read":2,"bytes_read":20,"nonempty":[0]})");
 }
 
 TEST(S3Coverage, DownstreamStopIsLimit)
@@ -135,7 +135,7 @@ TEST(S3Coverage, DownstreamStopIsLimit)
     EXPECT_TRUE(c.onSourceFinished(false, false, false, "q"));
     EXPECT_EQ(
         c.toJSON("q"),
-        R"({"query_id":"q","items_total":2,"complete_prefix":0,"partial_item":{"index":0,"files_done":0,"files_listed":2,"listing_complete":true},"stop_reason":"limit","files_read":0,"bytes_read":0})");
+        R"({"query_id":"q","items_total":2,"complete_prefix":0,"partial_item":{"index":0,"files_done":0,"files_listed":2,"listing_complete":true},"stop_reason":"limit","files_read":0,"bytes_read":0,"nonempty":[0]})");
 }
 
 TEST(S3Coverage, NoReportLogsNothing)
@@ -153,7 +153,45 @@ TEST(S3Coverage, UnfinishedListingIsFlagged)
     c.onListed(0, 1000, false);
     EXPECT_EQ(
         c.toJSON("q\"x"),
-        R"({"query_id":"q\"x","items_total":2,"complete_prefix":0,"partial_item":{"index":0,"files_done":0,"files_listed":1000,"listing_complete":false},"stop_reason":"cancelled","files_read":0,"bytes_read":0})");
+        R"({"query_id":"q\"x","items_total":2,"complete_prefix":0,"partial_item":{"index":0,"files_done":0,"files_listed":1000,"listing_complete":false},"stop_reason":"cancelled","files_read":0,"bytes_read":0,"nonempty":[0]})");
+}
+
+TEST(S3Coverage, NonemptyMixedItems)
+{
+    S3Coverage c(5, 0, 0, true);
+    c.onListed(0, 0, true);
+    c.onListed(1, 2, true);
+    c.onListed(2, 0, true);
+    c.onListed(3, 1, false);
+    EXPECT_EQ(
+        c.toJSON("q"),
+        R"({"query_id":"q","items_total":5,"complete_prefix":1,"partial_item":{"index":1,"files_done":0,"files_listed":2,"listing_complete":true},"stop_reason":"cancelled","files_read":0,"bytes_read":0,"nonempty":[1,3]})");
+}
+
+TEST(S3Coverage, NonemptyNone)
+{
+    S3Coverage c(2, 0, 0, true);
+    c.onListed(0, 0, true);
+    c.onListed(1, 0, true);
+    c.onExhausted();
+    EXPECT_EQ(
+        c.toJSON("q"),
+        R"({"query_id":"q","items_total":2,"complete_prefix":2,"stop_reason":"exhausted","files_read":0,"bytes_read":0,"nonempty":[]})");
+}
+
+TEST(S3Coverage, NonemptySkipsItemsUnlistedAfterCap)
+{
+    S3Coverage c(3, 2, 0, true);
+    c.onListed(0, 1, true);
+    EXPECT_TRUE(c.tryHandOut(10));
+    c.onListed(1, 1, true);
+    EXPECT_TRUE(c.tryHandOut(10));
+    EXPECT_TRUE(c.isCapped());
+    c.onFileDone(0, 10);
+    c.onFileDone(1, 10);
+    EXPECT_EQ(
+        c.toJSON("q"),
+        R"({"query_id":"q","items_total":3,"complete_prefix":2,"partial_item":{"index":2,"files_done":0,"files_listed":0,"listing_complete":false},"stop_reason":"file_cap","files_read":2,"bytes_read":20,"nonempty":[0,1]})");
 }
 
 #endif

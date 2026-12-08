@@ -59,7 +59,8 @@ class SchemaCache;
 struct ReadFromFormatInfo;
 
 /// Coverage of one s3() glob read: which brace items (expandSelectionGlob entries, in written order)
-/// were fully read. Enforces s3_max_files_to_read / s3_max_bytes_to_read and logs once all sources finished.
+/// were fully read and which had any listed file ("nonempty"). Enforces s3_max_files_to_read /
+/// s3_max_bytes_to_read and logs once all sources finished.
 class S3Coverage
 {
 public:

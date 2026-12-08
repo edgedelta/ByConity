@@ -2,33 +2,33 @@ file sizes
 15	30
 no caps
 15
-S3Coverage: {"items_total":4,"complete_prefix":4,"stop_reason":"exhausted","files_read":5,"bytes_read":30}
+S3Coverage: {"items_total":4,"complete_prefix":4,"stop_reason":"exhausted","files_read":5,"bytes_read":30,"nonempty":[0,2,3]}
 file cap
 9
-S3Coverage: {"items_total":4,"complete_prefix":3,"partial_item":{"index":3,"files_done":0,"files_listed":0,"listing_complete":false},"stop_reason":"file_cap","files_read":3,"bytes_read":18}
+S3Coverage: {"items_total":4,"complete_prefix":3,"partial_item":{"index":3,"files_done":0,"files_listed":0,"listing_complete":false},"stop_reason":"file_cap","files_read":3,"bytes_read":18,"nonempty":[0,2]}
 byte cap
 6
-S3Coverage: {"items_total":4,"complete_prefix":2,"partial_item":{"index":2,"files_done":0,"files_listed":1,"listing_complete":true},"stop_reason":"byte_cap","files_read":2,"bytes_read":12}
+S3Coverage: {"items_total":4,"complete_prefix":2,"partial_item":{"index":2,"files_done":0,"files_listed":1,"listing_complete":true},"stop_reason":"byte_cap","files_read":2,"bytes_read":12,"nonempty":[0,2]}
 byte cap below first file
 3
-S3Coverage: {"items_total":4,"complete_prefix":0,"partial_item":{"index":0,"files_done":1,"files_listed":2,"listing_complete":true},"stop_reason":"byte_cap","files_read":1,"bytes_read":6}
+S3Coverage: {"items_total":4,"complete_prefix":0,"partial_item":{"index":0,"files_done":1,"files_listed":2,"listing_complete":true},"stop_reason":"byte_cap","files_read":1,"bytes_read":6,"nonempty":[0]}
 no report
 3
 max_threads 8, no caps
 15
-S3Coverage: {"items_total":4,"complete_prefix":4,"stop_reason":"exhausted","files_read":5,"bytes_read":30}
+S3Coverage: {"items_total":4,"complete_prefix":4,"stop_reason":"exhausted","files_read":5,"bytes_read":30,"nonempty":[0,2,3]}
 max_threads 8, several files per item, no caps
 36
-S3Coverage: {"items_total":3,"complete_prefix":3,"stop_reason":"exhausted","files_read":12,"bytes_read":72}
+S3Coverage: {"items_total":3,"complete_prefix":3,"stop_reason":"exhausted","files_read":12,"bytes_read":72,"nonempty":[0,1,2]}
 max_threads 8, file cap mid item
 18
-S3Coverage: {"items_total":3,"complete_prefix":1,"partial_item":{"index":1,"files_done":2,"files_listed":4,"listing_complete":true},"stop_reason":"file_cap","files_read":6,"bytes_read":36}
+S3Coverage: {"items_total":3,"complete_prefix":1,"partial_item":{"index":1,"files_done":2,"files_listed":4,"listing_complete":true},"stop_reason":"file_cap","files_read":6,"bytes_read":36,"nonempty":[0,1]}
 max_threads 8, file cap at item boundary
 12
-S3Coverage: {"items_total":3,"complete_prefix":1,"partial_item":{"index":1,"files_done":0,"files_listed":0,"listing_complete":false},"stop_reason":"file_cap","files_read":4,"bytes_read":24}
+S3Coverage: {"items_total":3,"complete_prefix":1,"partial_item":{"index":1,"files_done":0,"files_listed":0,"listing_complete":false},"stop_reason":"file_cap","files_read":4,"bytes_read":24,"nonempty":[0]}
 limit
 0
-S3Coverage: {"items_total":4,"complete_prefix":0,"partial_item":{"index":0,"files_done":0,"files_listed":2,"listing_complete":true},"stop_reason":"limit","files_read":0,"bytes_read":0}
+S3Coverage: {"items_total":4,"complete_prefix":0,"partial_item":{"index":0,"files_done":0,"files_listed":2,"listing_complete":true},"stop_reason":"limit","files_read":0,"bytes_read":0,"nonempty":[0]}
 timeout
 "items_total":4
 "complete_prefix":0
