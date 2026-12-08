@@ -1347,7 +1347,7 @@ Pipe StorageS3::read(
     size_t max_block_size,
     unsigned num_streams)
 {
-    auto read_from_format_info = prepareReadingFromFormat(column_names, storage_snapshot, false /*supports_subset_of_columns*/);
+    auto read_from_format_info = prepareReadingFromFormat(column_names, storage_snapshot, false /*supports_subset_of_columns*/, getVirtuals());
 
     auto query_configuration = updateConfigurationAndGetCopy(local_context);
 

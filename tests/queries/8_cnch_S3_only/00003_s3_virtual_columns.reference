@@ -1,0 +1,12 @@
+path and file
+0	c1/t1/a.csv	a.csv
+1	c1/t1/a.csv	a.csv
+0	c1/t2/a.csv	a.csv
+1	c1/t2/a.csv	a.csv
+0	c2/t1/a.csv	a.csv
+1	c2/t1/a.csv	a.csv
+filter on a key segment
+4
+dotted aliases over key segments
+c1	t1	2
+c2	t1	2
