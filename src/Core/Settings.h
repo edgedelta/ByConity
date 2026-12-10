@@ -196,6 +196,9 @@ enum PreloadLevelSettings : UInt64
     M(UInt64, s3_max_list_nums, 1000, "Sets the maximum number of keys returned in the response, now it is just for CnchS3", 0) \
     M(UInt64, s3_max_request_ms, 30000, "Request max timeout ms , now it is just for CnchS3", 0) \
     M(Bool, s3_skip_empty_files, false, "Allow to skip empty files in s3 table engine", 0) \
+    M(UInt64, s3_max_files_to_read, 0, "Stop handing out s3() glob keys after this many files. Files already started are read fully. Only for glob URLs of the s3() table function (StorageS3::read); ignored by s3Cluster and schema inference. 0 - unlimited.", 0) \
+    M(UInt64, s3_max_bytes_to_read, 0, "Stop handing out s3() glob keys once the LIST sizes (stored, possibly compressed bytes, unlike max_bytes_to_read) of handed out files would exceed this. The first file is always read. Only for glob URLs of the s3() table function (StorageS3::read); ignored by s3Cluster and schema inference. 0 - unlimited.", 0) \
+    M(Bool, s3_report_coverage, false, "Log one S3Coverage line (JSON) with brace item coverage per s3() glob read at query end. files_read/bytes_read count fully read files and their LIST sizes. stop_reason limit means downstream stopped early (LIMIT). Only for glob URLs of the s3() table function (StorageS3::read); a plain URL, s3Cluster and schema inference log nothing.", 0) \
     M(Bool, overwrite_current_file, false, "Enable overwrite current file, now it is just for CnchS3/CnchHDFS", 0) \
     M(Bool, insert_new_file, true, "Create new file when write data into the file, now it is just for CnchS3/CnchHDFS", 0) \
     M(Bool, extremes, false, "Calculate minimums and maximums of the result columns. They can be output in JSON-formats.", IMPORTANT) \
@@ -657,6 +660,8 @@ enum PreloadLevelSettings : UInt64
     /* TODO: Check also when merging and finalizing aggregate functions. */ \
     M(Seconds, max_execution_time, 0, "", 0) \
     M(OverflowMode, timeout_overflow_mode, OverflowMode::THROW, "What to do when the limit is exceeded.", 0) \
+    M(Bool, timeout_break_cancel_reading, false, "With timeout_overflow_mode = 'break', a max_execution_time timeout cancels only the reading sources, so sorting, aggregation and LIMIT still emit the result of what was read. Only when every source of the pipeline is an s3() source or a constant source; otherwise (remote, distributed, exchange, other tables) the whole pipeline is cancelled as before. KILL QUERY and client cancel stay a full cancel.", 0) \
+    M(UInt64, timeout_break_grace_ms, 10000, "With timeout_break_cancel_reading, the whole pipeline is cancelled this many milliseconds after reading was cancelled, if it has not finished by then.", 0) \
 \
     M(UInt64, min_execution_speed, 0, "Minimum number of execution rows per second.", 0) \
     M(UInt64, max_execution_speed, 0, "Maximum number of execution rows per second.", 0) \

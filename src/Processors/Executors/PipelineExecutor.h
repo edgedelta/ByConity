@@ -78,6 +78,10 @@ public:
     /// Cancel execution. May be called from another thread.
     void cancel();
 
+    /// Cancels only the sources so the remaining processors drain and emit what was read. May be called from another thread.
+    /// Returns false, cancelling nothing, if a source does not support it (see IProcessor::cancelReadingKind).
+    bool cancelReading();
+
     /// Checks the query time limits (cancelled or timeout). Throws on cancellation or when time limit is reached and the query uses "break"
     bool checkTimeLimit();
     /// Same as checkTimeLimit but it never throws. It returns false on cancellation or time limit reached
@@ -130,6 +134,15 @@ private:
     bool is_execution_initialized = false;
     std::atomic_bool cancelled;
     std::atomic_bool finished;
+
+    /// Set under processors_mutex by cancelReading().
+    std::atomic_bool cancelled_reading{false};
+    std::atomic_bool cancel_reading_refused{false};
+    std::atomic<UInt64> cancel_reading_start_ns{0};
+
+    /// From timeout_break_cancel_reading / timeout_break_grace_ms; only with timeout_overflow_mode = 'break'.
+    bool timeout_cancels_reading = false;
+    UInt64 timeout_break_grace_ns = 0;
 
     Poco::Logger * log = &Poco::Logger::get("PipelineExecutor");
 
@@ -188,6 +201,9 @@ private:
     /// Now it's used to check if query was killed.
     QueryStatus * process_list_element = nullptr;
 
+    /// Processors given to the constructor, before any expandPipeline.
+    size_t num_initial_processors = 0;
+
     /// Graph related methods.
     bool expandPipeline(Stack & stack, UInt64 pid);
 
@@ -216,6 +232,9 @@ private:
     void executeStepImpl(size_t thread_num, size_t num_threads, std::atomic_bool * yield_flag = nullptr);
     void executeSingleThread(size_t thread_num, size_t num_threads);
     void finish();
+
+    /// On a timeout: true while execution may go on with only the reading cancelled (setting on, no kill, within grace).
+    bool timeoutCancelsReading();
 
     void dumpPipelineToFile(const String & suffix) const;
 

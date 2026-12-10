@@ -22,5 +22,10 @@ namespace DB
     };
 
     /// Get all needed information for reading from data in some input format.
-    ReadFromFormatInfo prepareReadingFromFormat(const Strings & requested_columns, const StorageSnapshotPtr & storage_snapshot, bool supports_subset_of_columns);
+    /// virtual_columns lists the storage's virtuals (e.g. _path, _file); requested ones are filled by the source, not read from data.
+    ReadFromFormatInfo prepareReadingFromFormat(
+        const Strings & requested_columns,
+        const StorageSnapshotPtr & storage_snapshot,
+        bool supports_subset_of_columns,
+        const NamesAndTypesList & virtual_columns = {});
 }

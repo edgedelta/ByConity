@@ -34,11 +34,13 @@
 
 #include <Interpreters/Context.h>
 #include <Interpreters/evaluateConstantExpression.h>
+#include <Interpreters/ProcessList.h>
 #include <Parsers/ASTLiteral.h>
 
 #include <Parsers/ASTFunction.h>
 #include <Parsers/ASTInsertQuery.h>
 
+#include <IO/Operators.h>
 #include <IO/ReadBufferFromS3.h>
 #include <IO/ReadHelpers.h>
 #include <IO/WriteBufferFromS3.h>
@@ -121,6 +123,147 @@ namespace ErrorCodes
 //     block.getByName("_idx").column->assumeMutableRef().insert(idx);
 // }
 
+S3Coverage::S3Coverage(size_t items_total, UInt64 max_files_, UInt64 max_bytes_, bool report_)
+    : items(items_total), max_files(max_files_), max_bytes(max_bytes_), report(report_)
+{
+}
+
+void S3Coverage::onListed(size_t item, size_t files, bool listing_complete)
+{
+    std::lock_guard lock(mutex);
+    items.at(item).files_listed += files;
+    items[item].listing_complete = listing_complete;
+}
+
+void S3Coverage::onUnlisted(size_t item)
+{
+    std::lock_guard lock(mutex);
+    if (items.at(item).files_listed > 0)
+        --items[item].files_listed;
+}
+
+bool S3Coverage::tryHandOut(size_t size)
+{
+    std::lock_guard lock(mutex);
+    if (cap_reason)
+        return false;
+
+    if (max_files && files_handed_out >= max_files)
+        cap_reason = "file_cap";
+    /// The first file is read even if it alone exceeds the cap, otherwise nothing is ever read.
+    else if (max_bytes && files_handed_out > 0 && bytes_handed_out + size > max_bytes)
+        cap_reason = "byte_cap";
+
+    if (cap_reason)
+        return false;
+
+    ++files_handed_out;
+    bytes_handed_out += size;
+    return true;
+}
+
+bool S3Coverage::isCapped()
+{
+    std::lock_guard lock(mutex);
+    if (!cap_reason && max_files && files_handed_out >= max_files)
+        cap_reason = "file_cap";
+    return cap_reason != nullptr;
+}
+
+void S3Coverage::onExhausted()
+{
+    std::lock_guard lock(mutex);
+    exhausted = true;
+}
+
+void S3Coverage::onFileDone(size_t item, size_t size)
+{
+    std::lock_guard lock(mutex);
+    ++items.at(item).files_done;
+    ++files_read;
+    bytes_read += size;
+}
+
+void S3Coverage::addSource()
+{
+    std::lock_guard lock(mutex);
+    ++active_sources;
+}
+
+bool S3Coverage::onSourceFinished(bool cancelled, bool timed_out, bool downstream_stopped, const String & query_id)
+{
+    String line;
+    {
+        std::lock_guard lock(mutex);
+        any_cancelled |= cancelled;
+        any_timed_out |= timed_out;
+        any_downstream_stopped |= downstream_stopped;
+        if (active_sources == 0 || --active_sources > 0 || !report)
+            return false;
+        line = formatAssumeLocked(query_id);
+    }
+    LOG_INFO(&Poco::Logger::get("S3Coverage"), "{}", line);
+    return true;
+}
+
+String S3Coverage::toJSON(const String & query_id) const
+{
+    std::lock_guard lock(mutex);
+    return formatAssumeLocked(query_id);
+}
+
+String S3Coverage::formatAssumeLocked(const String & query_id) const
+{
+    size_t complete_prefix = 0;
+    while (complete_prefix < items.size())
+    {
+        const auto & item = items[complete_prefix];
+        if (!item.listing_complete || item.files_done < item.files_listed)
+            break;
+        ++complete_prefix;
+    }
+
+    /// A cut source means the files it held are not done, whatever stopped the hand outs.
+    const char * stop_reason = "cancelled";
+    if (any_timed_out)
+        stop_reason = "timeout";
+    else if (any_cancelled)
+        stop_reason = "cancelled";
+    else if (any_downstream_stopped)
+        stop_reason = "limit";
+    else if (cap_reason)
+        stop_reason = cap_reason;
+    else if (exhausted)
+        stop_reason = "exhausted";
+
+    WriteBufferFromOwnString out;
+    writeCString("{\"query_id\":", out);
+    writeJSONString(query_id, out, FormatSettings{});
+    out << ",\"items_total\":" << items.size() << ",\"complete_prefix\":" << complete_prefix;
+    if (complete_prefix < items.size())
+    {
+        const auto & item = items[complete_prefix];
+        out << ",\"partial_item\":{\"index\":" << complete_prefix << ",\"files_done\":" << item.files_done
+            << ",\"files_listed\":" << item.files_listed << ",\"listing_complete\":" << (item.listing_complete ? "true" : "false") << "}";
+    }
+    out << ",\"stop_reason\":\"" << stop_reason << "\",\"files_read\":" << files_read << ",\"bytes_read\":" << bytes_read;
+
+    /// Items never listed have no files, so a cap never reports them.
+    out << ",\"nonempty\":[";
+    bool first = true;
+    for (size_t i = 0; i < items.size(); ++i)
+    {
+        if (items[i].files_listed == 0)
+            continue;
+        if (!first)
+            out << ",";
+        out << i;
+        first = false;
+    }
+    out << "]}";
+    return out.str();
+}
+
 
 class StorageS3Source::KeysIterator::Impl : WithContext
 {
@@ -200,7 +343,8 @@ public:
         const NamesAndTypesList & virtual_columns_,
         ContextPtr context_,
         KeysWithInfo * read_keys_,
-        const S3Settings::ReadWriteSettings & request_settings_)
+        const S3Settings::ReadWriteSettings & request_settings_,
+        bool track_coverage)
         : WithContext(context_)
         , globbed_uri(globbed_uri_)
         , virtual_columns(virtual_columns_)
@@ -217,6 +361,11 @@ public:
         expanded_keys = expandSelectionGlob(globbed_uri.key);
         expanded_keys_iter = expanded_keys.begin();
 
+        const auto & settings = context_->getSettingsRef();
+        if (track_coverage && (settings.s3_max_files_to_read || settings.s3_max_bytes_to_read || settings.s3_report_coverage))
+            coverage = std::make_shared<S3Coverage>(
+                expanded_keys.size(), settings.s3_max_files_to_read, settings.s3_max_bytes_to_read, settings.s3_report_coverage);
+
         fillBufferForKey(*expanded_keys_iter);
         expanded_keys_iter++;
     }
@@ -232,6 +381,8 @@ public:
         return buffer.size();
     }
 
+    S3CoveragePtr getCoverage() const { return coverage; }
+
     ~Impl()
     {
         list_objects_pool.wait();
@@ -243,6 +394,7 @@ private:
     void fillBufferForKey(const std::string & uri_key)
     {
         is_finished_for_key = false;
+        current_item = static_cast<size_t>(std::distance(expanded_keys.begin(), expanded_keys_iter));
         const String key_prefix = uri_key.substr(0, uri_key.find_first_of("*?{"));
 
         /// We don't have to list bucket, because there is no asterisks.
@@ -250,10 +402,13 @@ private:
         {
             buffer.clear();
             buffer.emplace_back(std::make_shared<KeyWithInfo>(uri_key, std::nullopt));
+            buffer.back()->item_index = current_item;
             buffer_iter = buffer.begin();
             if (read_keys)
                 read_keys->insert(read_keys->end(), buffer.begin(), buffer.end());
             is_finished_for_key = true;
+            if (coverage)
+                coverage->onListed(current_item, 1, true);
             return;
         }
 
@@ -277,6 +432,9 @@ private:
 
     KeyWithInfoPtr nextAssumeLocked()
     {
+        if (coverage && coverage->isCapped())
+            return {};
+
         do
         {
             if (buffer_iter != buffer.end())
@@ -292,10 +450,19 @@ private:
                     {
                         answer->info = S3::getObjectInfo(*client, globbed_uri.bucket, answer->key, {}, request_settings);
                     }
-                    catch (...)
+                    catch (const S3::S3Exception & e)
                     {
                         /// if no such file AND there was no `{}` glob -- this is an exception
                         /// otherwise ignore it, this is acceptable
+                        if (expanded_keys.size() == 1)
+                            throw;
+                        /// Only a missing key makes the item complete; other errors leave it unread.
+                        if (coverage && S3::isNotFoundError(e.getS3ErrorCode()))
+                            coverage->onUnlisted(answer->item_index);
+                        continue;
+                    }
+                    catch (...)
+                    {
                         if (expanded_keys.size() == 1)
                             throw;
                         continue;
@@ -303,6 +470,9 @@ private:
                     // if (file_progress_callback)
                     //     file_progress_callback(FileProgress(0, answer->info->size));
                 }
+
+                if (coverage && !coverage->tryHandOut(answer->info->size))
+                    return {};
 
                 return answer;
             }
@@ -316,7 +486,11 @@ private:
                     continue;
                 }
                 else
+                {
+                    if (coverage)
+                        coverage->onExhausted();
                     return {};
+                }
             }
 
             try
@@ -384,8 +558,12 @@ private:
                 };
 
                 temp_buffer.emplace_back(std::make_shared<KeyWithInfo>(std::move(key), std::move(info)));
+                temp_buffer.back()->item_index = current_item;
             }
         }
+
+        if (coverage)
+            coverage->onListed(current_item, temp_buffer.size(), is_finished_for_key);
 
         if (temp_buffer.empty())
         {
@@ -440,6 +618,8 @@ private:
 
     std::vector<String> expanded_keys;
     std::vector<String>::iterator expanded_keys_iter;
+    size_t current_item = 0;
+    S3CoveragePtr coverage;
 
     std::unique_ptr<Aws::S3::S3Client> client;
     S3::URI globbed_uri;
@@ -468,8 +648,10 @@ StorageS3Source::DisclosedGlobIterator::DisclosedGlobIterator(
     const NamesAndTypesList & virtual_columns,
     ContextPtr context,
     KeysWithInfo * read_keys_,
-    const S3Settings::ReadWriteSettings & request_settings_)
-    : pimpl(std::make_shared<StorageS3Source::DisclosedGlobIterator::Impl>(client_, globbed_uri_, virtual_columns, context, read_keys_, request_settings_))
+    const S3Settings::ReadWriteSettings & request_settings_,
+    bool track_coverage)
+    : pimpl(std::make_shared<StorageS3Source::DisclosedGlobIterator::Impl>(
+        client_, globbed_uri_, virtual_columns, context, read_keys_, request_settings_, track_coverage))
 {
 }
 
@@ -481,6 +663,11 @@ StorageS3Source::KeyWithInfoPtr StorageS3Source::DisclosedGlobIterator::next(siz
 size_t StorageS3Source::DisclosedGlobIterator::estimatedKeysCount()
 {
     return pimpl->objectsCount();
+}
+
+S3CoveragePtr StorageS3Source::DisclosedGlobIterator::getCoverage() const
+{
+    return pimpl->getCoverage();
 }
 
 StorageS3Source::ReadTaskIterator::ReadTaskIterator(
@@ -570,13 +757,17 @@ StorageS3Source::StorageS3Source(
     , need_only_count(need_only_count_)
     , create_reader_pool(CurrentMetrics::StorageS3Threads, CurrentMetrics::StorageS3ThreadsActive, CurrentMetrics::StorageS3ThreadsScheduled, 1)
 {
+    coverage = file_iterator->getCoverage();
+    if (coverage)
+        coverage->addSource();
     initialize();
 }
 
 bool StorageS3Source::initialize(size_t idx)
 {
+    const bool skip_empty_files = getContext()->getSettingsRef().s3_skip_empty_files;
     KeyWithInfoPtr key_with_info;
-    do
+    while (true)
     {
         key_with_info = file_iterator->next(idx);
         if (!key_with_info || key_with_info->key.empty())
@@ -584,9 +775,16 @@ bool StorageS3Source::initialize(size_t idx)
 
         if (!key_with_info->info)
             key_with_info->info = S3::getObjectInfo(*client, bucket, key_with_info->key, version_id, request_settings);
-    }
-    while (getContext()->getSettingsRef().s3_skip_empty_files && key_with_info->info->size == 0);
 
+        if (!skip_empty_files || key_with_info->info->size != 0)
+            break;
+
+        /// A skipped empty file counts as fully read.
+        if (coverage)
+            coverage->onFileDone(key_with_info->item_index, 0);
+    }
+    current_item_index = key_with_info->item_index;
+    current_file_size = key_with_info->info->size;
 
     file_path = fs::path(bucket) / key_with_info->key;
 
@@ -655,10 +853,56 @@ Chunk StorageS3Source::generate()
     pipeline.reset();
     read_buf.reset();
 
-    if (!initialize())
+    if (coverage)
+        coverage->onFileDone(current_item_index, current_file_size);
+
+    if (isCancelled() || !initialize())
         return {};
 
     return generate();
+}
+
+IProcessor::Status StorageS3Source::prepare()
+{
+    auto status = SourceWithProgress::prepare();
+    if (status == Status::Finished && coverage)
+    {
+        /// Not cancelled and generate() did not run out: the output port was closed downstream (LIMIT).
+        const bool cancelled = isCancelled();
+        reportFinished(cancelled, !cancelled && !finished);
+    }
+    return status;
+}
+
+void StorageS3Source::onCancel()
+{
+    if (coverage)
+        reportFinished(true, false);
+}
+
+void StorageS3Source::reportFinished(bool cancelled, bool downstream_stopped)
+{
+    if (finish_reported.exchange(true))
+        return;
+
+    /// May run from executor cancel in a destructor, so never throw.
+    try
+    {
+        auto ctx = getContext();
+        bool timed_out = false;
+        if (cancelled)
+        {
+            QueryStatus * elem = ctx->getProcessListElement();
+            if (!elem && ctx->hasQueryContext())
+                elem = ctx->getQueryContext()->getProcessListElement();
+            timed_out = elem && !elem->isKilled() && !elem->checkTimeLimitSoft();
+        }
+        coverage->onSourceFinished(cancelled, timed_out, downstream_stopped, ctx->getCurrentQueryId());
+    }
+    catch (...)
+    {
+        tryLogCurrentException("StorageS3Source");
+    }
 }
 
 
@@ -1071,7 +1315,8 @@ std::shared_ptr<StorageS3Source::IIterator> StorageS3::createFileIterator(
     bool distributed_processing,
     ContextPtr local_context,
     const NamesAndTypesList & virtual_columns,
-    KeysWithInfo * read_keys)
+    KeysWithInfo * read_keys,
+    bool track_coverage)
 {
     if (distributed_processing)
     {
@@ -1083,7 +1328,7 @@ std::shared_ptr<StorageS3Source::IIterator> StorageS3::createFileIterator(
         /// Iterate through disclosed globs and make a source for each file
         return std::make_shared<StorageS3Source::DisclosedGlobIterator>(
             *configuration.client, configuration.url, virtual_columns,
-            local_context, read_keys, configuration.request_settings);
+            local_context, read_keys, configuration.request_settings, track_coverage);
     }
     else
     {
@@ -1102,12 +1347,12 @@ Pipe StorageS3::read(
     size_t max_block_size,
     unsigned num_streams)
 {
-    auto read_from_format_info = prepareReadingFromFormat(column_names, storage_snapshot, false /*supports_subset_of_columns*/);
+    auto read_from_format_info = prepareReadingFromFormat(column_names, storage_snapshot, false /*supports_subset_of_columns*/, getVirtuals());
 
     auto query_configuration = updateConfigurationAndGetCopy(local_context);
 
     std::shared_ptr<StorageS3Source::IIterator> iterator_wrapper = createFileIterator(
-        query_configuration, distributed_processing, local_context, {} /*virtual_column*/, nullptr);
+        query_configuration, distributed_processing, local_context, {} /*virtual_column*/, nullptr, true /*track_coverage*/);
 
     const size_t max_download_threads = local_context->getSettingsRef().max_download_threads;
     Pipes pipes;

@@ -58,6 +58,60 @@ class StorageS3SequentialSource;
 class SchemaCache;
 struct ReadFromFormatInfo;
 
+/// Coverage of one s3() glob read: which brace items (expandSelectionGlob entries, in written order)
+/// were fully read and which had any listed file ("nonempty"). Enforces s3_max_files_to_read /
+/// s3_max_bytes_to_read and logs once all sources finished.
+class S3Coverage
+{
+public:
+    S3Coverage(size_t items_total, UInt64 max_files_, UInt64 max_bytes_, bool report_);
+
+    void onListed(size_t item, size_t files, bool listing_complete);
+    void onUnlisted(size_t item);
+    /// Returns false once a cap is hit; no key is handed out after that.
+    bool tryHandOut(size_t size);
+    /// Also true once the file cap is reached, so no further brace item is listed.
+    bool isCapped();
+    void onExhausted();
+    void onFileDone(size_t item, size_t size);
+
+    void addSource();
+    /// downstream_stopped: the source's output was closed early, e.g. by LIMIT. Returns true if it logged the line.
+    bool onSourceFinished(bool cancelled, bool timed_out, bool downstream_stopped, const String & query_id);
+
+    /// The single-line JSON that is logged.
+    String toJSON(const String & query_id) const;
+
+private:
+    struct Item
+    {
+        size_t files_listed = 0;
+        size_t files_done = 0;
+        bool listing_complete = false;
+    };
+
+    String formatAssumeLocked(const String & query_id) const;
+
+    mutable std::mutex mutex;
+    std::vector<Item> items;
+    const UInt64 max_files;
+    const UInt64 max_bytes;
+    const bool report;
+
+    size_t files_handed_out = 0;
+    size_t bytes_handed_out = 0;
+    size_t files_read = 0;
+    size_t bytes_read = 0;
+    const char * cap_reason = nullptr;
+    bool exhausted = false;
+    bool any_cancelled = false;
+    bool any_timed_out = false;
+    bool any_downstream_stopped = false;
+    size_t active_sources = 0;
+};
+
+using S3CoveragePtr = std::shared_ptr<S3Coverage>;
+
 class StorageS3Source : public SourceWithProgress, WithContext
 {
 public:
@@ -72,6 +126,8 @@ public:
 
         String key;
         std::optional<S3::ObjectInfo> info;
+        /// Brace item the key was listed from, for S3Coverage.
+        size_t item_index = 0;
     };
     
     using KeyWithInfoPtr = std::shared_ptr<KeyWithInfo>;
@@ -89,6 +145,8 @@ public:
         /// fixme: May underestimate if the glob has a strong filter, so there are few matches among the first 1000 ListObjects results.
         virtual size_t estimatedKeysCount() = 0;
 
+        virtual S3CoveragePtr getCoverage() const { return nullptr; }
+
         KeyWithInfoPtr operator ()() { return next(); }
     };
 
@@ -101,10 +159,12 @@ public:
             const NamesAndTypesList & virtual_columns,
             ContextPtr context,
             KeysWithInfo * read_keys_ = nullptr,
-            const S3Settings::ReadWriteSettings & request_settings_ = {});
+            const S3Settings::ReadWriteSettings & request_settings_ = {},
+            bool track_coverage = false);
 
         KeyWithInfoPtr next(size_t idx = 0) override;
         size_t estimatedKeysCount() override;
+        S3CoveragePtr getCoverage() const override;
 
     private:
         class Impl;
@@ -173,7 +233,17 @@ public:
 
     Chunk generate() override;
 
+    Status prepare() override;
+
+    /// A file counts done only after its last chunk was pushed, so the kept downstream sees every done file.
+    CancelReadingKind cancelReadingKind() const override { return CancelReadingKind::Cancel; }
+
+protected:
+    void onCancel() override;
+
 private:
+    void reportFinished(bool cancelled, bool downstream_stopped);
+
     String name;
     String bucket;
     String file_path;
@@ -197,6 +267,11 @@ private:
     std::shared_ptr<IIterator> file_iterator;
     size_t max_parsing_threads = 1;
     bool need_only_count;
+
+    S3CoveragePtr coverage;
+    size_t current_item_index = 0;
+    size_t current_file_size = 0;
+    std::atomic<bool> finish_reported{false};
 
     ThreadPool create_reader_pool;
     // ThreadPoolCallbackRunner<ReaderHolder> create_reader_scheduler;
@@ -333,7 +408,8 @@ private:
         bool distributed_processing,
         ContextPtr local_context,
         const NamesAndTypesList & virtual_columns,
-        KeysWithInfo * read_keys = nullptr);
+        KeysWithInfo * read_keys = nullptr,
+        bool track_coverage = false);
 
     static std::pair<ColumnsDescription, String> getTableStructureAndFormatFromDataImpl(
         std::optional<String> format,
